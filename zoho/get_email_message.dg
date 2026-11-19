@@ -1,0 +1,49 @@
+// Zoho CRM standalone function (READ ONLY) — called by the zencrm-lead-dashboard widget
+// when "Read message" is clicked in the lead side panel. Returns one email's full message.
+// Setup → Developer Hub → Functions → New Function
+//   Function name : get_email_message
+//   Category      : Standalone
+//   Arguments     : lead_id (String), message_id (String)
+//   Return type   : String
+// Uses the same "zohocrm" connection as get_lead_emails.
+// Change the domain below if your org is on another data center (.in / .eu / .com.au / ...).
+string standalone.get_email_message(String lead_id, String message_id)
+{
+	result = Map();
+	result.put("lead_id",lead_id);
+	result.put("message_id",message_id);
+	if(lead_id == null || lead_id == "" || message_id == null || message_id == "")
+	{
+		result.put("error","lead_id and message_id are required");
+		return result;
+	}
+	url = "https://www.zohoapis.com/crm/v8/Leads/" + lead_id + "/Emails/" + encodeUrl(message_id);
+	response = invokeurl
+	[
+		url :url
+		type :GET
+		connection:"zohocrm"
+	];
+	info url + " → " + response;
+	text = response.toString();
+	if(text == "" || text == "{}")
+	{
+		result.put("error",{"url":url,"message":"empty response"});
+		return result;
+	}
+	resMap = text.toMap();
+	if(resMap.containKey("Emails") && resMap.get("Emails").size() > 0)
+	{
+		result.put("email",resMap.get("Emails").get(0));
+	}
+	else if(resMap.containKey("email_related_list") && resMap.get("email_related_list").size() > 0)
+	{
+		result.put("email",resMap.get("email_related_list").get(0));
+	}
+	else
+	{
+		resMap.put("url",url);
+		result.put("error",resMap);
+	}
+	return result;
+}

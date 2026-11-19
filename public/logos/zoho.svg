@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 30" role="img" aria-label="Zoho">
+  <g transform="rotate(-8 13 15)">
+    <rect x="2" y="4" width="22" height="22" rx="3.5" fill="#FFFFFF" stroke="#E42527" stroke-width="2.6"/>
+    <text x="13" y="20.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="15" fill="#E42527">Z</text>
+  </g>
+  <g transform="rotate(6 39 15)">
+    <rect x="28" y="4" width="22" height="22" rx="3.5" fill="#FFFFFF" stroke="#089949" stroke-width="2.6"/>
+    <text x="39" y="20.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="15" fill="#089949">O</text>
+  </g>
+  <g transform="rotate(-6 65 15)">
+    <rect x="54" y="4" width="22" height="22" rx="3.5" fill="#FFFFFF" stroke="#226DB4" stroke-width="2.6"/>
+    <text x="65" y="20.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="15" fill="#226DB4">H</text>
+  </g>
+  <g transform="rotate(8 91 15)">
+    <rect x="80" y="4" width="22" height="22" rx="3.5" fill="#FFFFFF" stroke="#F9B21D" stroke-width="2.6"/>
+    <text x="91" y="20.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-size="15" fill="#F9B21D">O</text>
+  </g>
+</svg>

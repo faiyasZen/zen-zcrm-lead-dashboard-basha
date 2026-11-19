@@ -1,0 +1,66 @@
+// Zoho CRM standalone function (READ ONLY) — called by the zencrm-lead-dashboard widget.
+// Setup → Developer Hub → Functions → New Function
+//   Function name : get_lead_emails      (API name must also be get_lead_emails)
+//   Category      : Standalone
+//   Argument      : lead_id  (string)
+//   Return type   : map
+map get_lead_emails(string lead_id)
+{
+	result = Map();
+	result.put("lead_id",lead_id);
+	emails = List();
+	pages = {1,2,3,4,5,6,7,8,9,10};
+	for each  page in pages
+	{
+		query_data = Map();
+		query_data.put("fields","First_Name,id,Email,Last_Name");
+		response = zoho.crm.v8.getRelatedRecords("Emails","Leads",lead_id.toLong(),query_data,page,200,"zohocrm");
+		info "page " + page + ": " + response;
+		text = response.toString();
+		if(text == "" || text == "{}" || text == "[]")
+		{
+			break;
+		}
+		more = false;
+		if(text.startsWith("["))
+		{
+			pageList = text.toJSONList();
+			emails.addAll(pageList);
+			more = pageList.size() >= 200;
+		}
+		else
+		{
+			resMap = text.toMap();
+			if(resMap.containKey("Emails"))
+			{
+				// v8 related list key
+				emails.addAll(resMap.get("Emails"));
+			}
+			else if(resMap.containKey("email_related_list"))
+			{
+				emails.addAll(resMap.get("email_related_list"));
+			}
+			else if(resMap.containKey("data"))
+			{
+				emails.addAll(resMap.get("data"));
+			}
+			else
+			{
+				// Error or unexpected response: hand it back to the widget.
+				result.put("error",resMap);
+				break;
+			}
+			if(resMap.containKey("info") && resMap.get("info").containKey("more_records"))
+			{
+				more = resMap.get("info").get("more_records") == true;
+			}
+		}
+		if(!more)
+		{
+			break;
+		}
+	}
+	result.put("count",emails.size());
+	result.put("emails",emails);
+	return result;
+}
