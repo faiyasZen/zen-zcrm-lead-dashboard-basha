@@ -6,16 +6,17 @@ import { HealthCards } from './components/HealthCards';
 import { ClosedReasons, FollowUpGaps, LeadFlowChart } from './components/Insights';
 import { LayoutTabs } from './components/LayoutTabs';
 import { LeadDrawer } from './components/LeadDrawer';
-import { LeadsModal, type LeadListRequest } from './components/LeadsModal';
+import { LeadsModal, type Count, type LeadListRequest } from './components/LeadsModal';
 import { StatusBoard } from './components/StatusBoard';
 import { TopBar } from './components/TopBar';
 import { EmptyState } from './components/ui/primitives';
 import { DATE_RANGES, inRange } from './lib/date';
-import { canEscalate, isUnanswered, newestEmail } from './lib/escalation';
-import { cachedNewestEmail, rememberNewestEmail } from './lib/escalationCache';
-import { buildLeadViews, isOpenItem, isTouch } from './lib/metrics';
-import { getLeadEmails, loadDashboardData, openLeadInZoho } from './services/dataSource';
-import type { DashboardData, DateRange, EmailActivity, LeadView } from './types';
+import { canEscalate, isEscalated, newestEmail, notModifiedRecently } from './lib/escalation';
+import { cachedEmailCount, cachedNewestEmail, rememberNewestEmail } from './lib/escalationCache';
+import { buildLeadViews, isOpenItem, isTouch, latestTouch, type TouchPoint } from './lib/metrics';
+import { cachedNoteCount, cachedNotes, rememberNotes } from './lib/noteCache';
+import { getLeadEmails, getLeadNotes, loadDashboardData, openLeadInZoho } from './services/dataSource';
+import type { DashboardData, DateRange, EmailActivity, LeadView, NoteSummary } from './types';
 
 /** Leads whose emails the activity feed loads per click (one Deluge call each). */
 const EMAIL_BATCH = 50;
@@ -35,6 +36,7 @@ export default function App() {
   // Live mode: emails are fetched when a lead is opened.
   const [emails, setEmails] = useState<Record<string, EmailActivity[] | 'loading' | 'error'>>({});
   const [emailErrors, setEmailErrors] = useState<Record<string, string>>({});
+  const [notes, setNotes] = useState<Record<string, NoteSummary | 'loading' | 'error'>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -42,6 +44,7 @@ export default function App() {
     try {
       setData(await loadDashboardData(setProgress));
       setEmails({});
+      setNotes({});
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load lead data.');
     } finally {
@@ -87,13 +90,33 @@ export default function App() {
       const list = await getLeadEmails(id);
       setEmails((m) => ({ ...m, [id]: list }));
       // Remembered in the browser so the next reload doesn't ask Zoho again for this lead.
-      rememberNewestEmail(id, viewsRef.current.get(id)?.lead.lastActivityAt, newestEmail(list, Date.now()));
+      rememberNewestEmail(id, viewsRef.current.get(id)?.lead.lastActivityAt, newestEmail(list, Date.now()), list.length);
     } catch (err) {
       console.warn('[Zoho] emails failed', err);
       setEmailErrors((m) => ({ ...m, [id]: err instanceof Error ? err.message : String(err) }));
       setEmails((m) => ({ ...m, [id]: 'error' }));
     } finally {
       inFlight.current.delete(id);
+    }
+  }, []);
+
+  // Notes (count + newest added time), for escalation and the rows of an open lead list; cached in the browser like emails.
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const notesInFlight = useRef(new Set<string>());
+  const fetchNotes = useCallback(async (id: string) => {
+    if (notesInFlight.current.has(id)) return;
+    notesInFlight.current.add(id);
+    setNotes((m) => ({ ...m, [id]: 'loading' }));
+    try {
+      const summary = await getLeadNotes(id);
+      setNotes((m) => ({ ...m, [id]: summary }));
+      rememberNotes(id, viewsRef.current.get(id)?.lead.lastActivityAt, summary);
+    } catch (err) {
+      console.warn('[Zoho] notes failed', err);
+      setNotes((m) => ({ ...m, [id]: 'error' }));
+    } finally {
+      notesInFlight.current.delete(id);
     }
   }, []);
 
@@ -133,14 +156,19 @@ export default function App() {
     void Promise.all(Array.from({ length: EMAIL_CONCURRENCY }, worker));
   }, [layoutAll, emails, fetchEmails]);
 
-  // Escalated: open leads (all layouts) whose newest email has no reply after 24 hours, or no email 24 hours after creation.
-  // Their emails are checked in the background after the dashboard data, newest leads first.
-  // Leads with no activity since their last check use the browser cache (no Zoho call).
   const emailsRef = useRef(emails);
   emailsRef.current = emails;
+
+  // Escalated: open leads (all layouts) where the lead's Modified_Time, newest email and newest note are all 24+ hours old.
+  // Only leads not modified in 24 hours can escalate, so only their emails & notes are checked: in the background,
+  // newest leads first. Leads with no activity since their last check use the browser cache (no Zoho call).
+  const openLeadCount = useMemo(() => [...views.values()].filter(canEscalate).length, [views]);
   const escalationLeads = useMemo(
-    () => [...views.values()].filter(canEscalate).sort((a, b) => Date.parse(b.lead.createdAt) - Date.parse(a.lead.createdAt)),
-    [views],
+    () =>
+      [...views.values()]
+        .filter((v) => canEscalate(v) && notModifiedRecently(v, now))
+        .sort((a, b) => Date.parse(b.lead.createdAt) - Date.parse(a.lead.createdAt)),
+    [views, now],
   );
   useEffect(() => {
     let alive = true;
@@ -148,46 +176,115 @@ export default function App() {
     const worker = async () => {
       while (alive && queue.length) {
         const id = queue.shift()!;
-        // Skip leads already loaded (or loading) by the drawer or the activity feed, and unchanged cached ones.
-        if (emailsRef.current[id] !== undefined) continue;
-        if (cachedNewestEmail(id, viewsRef.current.get(id)?.lead.lastActivityAt, now) !== undefined) continue;
-        await fetchEmails(id);
+        const activity = viewsRef.current.get(id)?.lead.lastActivityAt;
+        // Skip what is already loaded (or loading) by the drawer, feed or a lead list, and unchanged cached data.
+        const needEmails = emailsRef.current[id] === undefined && cachedNewestEmail(id, activity, now) === undefined;
+        const needNotes = notesRef.current[id] === undefined && cachedNotes(id, activity, now) === undefined;
+        await Promise.all([needEmails && fetchEmails(id), needNotes && fetchNotes(id)]);
       }
     };
     void Promise.all(Array.from({ length: EMAIL_CONCURRENCY }, worker));
     return () => {
       alive = false;
     };
-  }, [escalationLeads, fetchEmails, now]);
+  }, [escalationLeads, fetchEmails, fetchNotes, now]);
   const escalated = useMemo(() => {
     const leadIds: string[] = [];
     let checked = 0;
     for (const v of escalationLeads) {
       const e = emails[v.lead.id];
-      // Emails loaded in this session win; otherwise the browser cache, if still valid.
-      if (e === 'error') {
-        checked++; // emails could not be loaded: unknown, so never escalated
+      const n = notes[v.lead.id];
+      if (e === 'error' || n === 'error') {
+        checked++; // emails or notes could not be loaded: unknown, so never escalated
         continue;
       }
-      const newest = Array.isArray(e) ? newestEmail(e, now) : cachedNewestEmail(v.lead.id, v.lead.lastActivityAt, now);
-      if (newest === undefined) continue; // not checked yet
+      // Data loaded in this session wins; otherwise the browser cache, if still valid.
+      const email = Array.isArray(e) ? newestEmail(e, now) : cachedNewestEmail(v.lead.id, v.lead.lastActivityAt, now);
+      const note = typeof n === 'object' ? n : cachedNotes(v.lead.id, v.lead.lastActivityAt, now);
+      if (email === undefined || note === undefined) continue; // not checked yet
       checked++;
-      // No email at all: escalated once the lead itself is over 24 hours old.
-      if (isUnanswered(newest, v.lead.createdAt, now)) leadIds.push(v.lead.id);
+      if (isEscalated(v, email, note.newestAt, now)) leadIds.push(v.lead.id);
     }
-    return { leadIds, count: leadIds.length, checked, total: escalationLeads.length };
-  }, [escalationLeads, emails, now]);
+    return { leadIds, count: leadIds.length, checked, toCheck: escalationLeads.length, open: openLeadCount };
+  }, [escalationLeads, emails, notes, now, openLeadCount]);
   const openEscalated = () =>
     setList({
       title: 'Escalated',
       subtitle:
-        escalated.checked < escalated.total
-          ? `All layouts · no email / no reply in 24 hrs · checked ${escalated.checked} of ${escalated.total} leads so far`
-          : 'All layouts · no email / no reply in 24 hrs',
+        escalated.checked < escalated.toCheck
+          ? `All layouts · no update, email or note in 24 hrs · checked ${escalated.checked} of ${escalated.toCheck} leads so far`
+          : 'All layouts · no update, email or note in 24 hrs',
       leadIds: escalated.leadIds,
       color: '#e11d48',
       byLayout: true,
     });
+
+  // Last touch per lead of the open list: most recent of Modified_Time, newest email and newest note
+  // (emails & notes loaded this session, else the browser cache; not known yet = left out until loaded).
+  const listTouches = useMemo(() => {
+    const touches = new Map<string, TouchPoint>();
+    for (const id of list?.leadIds ?? []) {
+      const v = views.get(id);
+      if (!v) continue;
+      const activity = v.lead.lastActivityAt;
+      const e = emails[id];
+      const email = Array.isArray(e) ? newestEmail(e, now) : cachedNewestEmail(id, activity, now);
+      const n = notes[id];
+      const note = typeof n === 'object' ? n : cachedNotes(id, activity, now);
+      const touch = latestTouch(v, email?.at, note?.newestAt);
+      if (touch) touches.set(id, touch);
+    }
+    return touches;
+  }, [list, views, emails, notes, now]);
+
+  // Email count per lead of the open list: emails loaded this session, else the browser cache. Missing = not checked.
+  const listEmailCounts = useMemo(() => {
+    const counts = new Map<string, Count>();
+    for (const id of list?.leadIds ?? []) {
+      const e = emails[id];
+      if (Array.isArray(e)) counts.set(id, e.length);
+      else if (e === 'loading' || e === 'error') counts.set(id, e);
+      else {
+        const cached = cachedEmailCount(id, views.get(id)?.lead.lastActivityAt, now);
+        if (cached !== undefined) counts.set(id, cached);
+      }
+    }
+    return counts;
+  }, [list, emails, views, now]);
+  // Note count per lead of the open list: counted this session, else the browser cache. Missing = not counted.
+  const listNoteCounts = useMemo(() => {
+    const counts = new Map<string, Count>();
+    for (const id of list?.leadIds ?? []) {
+      const n = notes[id];
+      const count = typeof n === 'object' ? n.count : (n ?? cachedNoteCount(id, views.get(id)?.lead.lastActivityAt, now));
+      if (count !== undefined) counts.set(id, count);
+    }
+    return counts;
+  }, [list, notes, views, now]);
+  // The list asks for the rows it shows whose counts are unknown (one Zoho call each, a few at a time).
+  const requestedCounts = useRef(new Set<string>());
+  const loadCountsFor = useCallback(
+    (need: { emails: string[]; notes: string[] }) => {
+      const queue = [
+        ...need.emails.filter((id) => emailsRef.current[id] === undefined).map((id) => ({ key: `email:${id}`, run: () => fetchEmails(id) })),
+        ...need.notes.filter((id) => notesRef.current[id] === undefined).map((id) => ({ key: `note:${id}`, run: () => fetchNotes(id) })),
+      ].filter((job) => !requestedCounts.current.has(job.key));
+      if (!queue.length) return;
+      for (const job of queue) requestedCounts.current.add(job.key);
+      const worker = async () => {
+        while (queue.length) {
+          const job = queue.shift()!;
+          try {
+            await job.run();
+          } finally {
+            requestedCounts.current.delete(job.key);
+          }
+        }
+      };
+      void Promise.all(Array.from({ length: Math.min(EMAIL_CONCURRENCY, queue.length) }, worker));
+    },
+    [fetchEmails, fetchNotes],
+  );
 
   const drawerView = useMemo(() => {
     const base = leadId ? views.get(leadId) : undefined;
@@ -306,7 +403,7 @@ export default function App() {
         )}
       </main>
 
-      <LeadsModal request={list} views={views} layouts={layouts} now={now} onClose={() => setList(null)} onSelectLead={setLeadId} />
+      <LeadsModal request={list} views={views} layouts={layouts} touches={listTouches} emailCounts={listEmailCounts} noteCounts={listNoteCounts} onNeedCounts={loadCountsFor} now={now} onClose={() => setList(null)} onSelectLead={setLeadId} />
       <LeadDrawer
         view={drawerView}
         now={now}

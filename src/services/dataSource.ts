@@ -1,5 +1,5 @@
-import type { DashboardData, EmailActivity, EmailContent } from '../types';
-import { loadEmailContent, loadLeadEmails, loadLiveData, type Progress } from './liveSource';
+import type { DashboardData, EmailActivity, EmailContent, NoteSummary } from '../types';
+import { loadEmailContent, loadLeadEmails, loadLeadNotes, loadLiveData, type Progress } from './liveSource';
 import { isInsideZoho, openRecordInNewTab } from './zohoSdk';
 
 /**
@@ -15,6 +15,11 @@ export async function loadDashboardData(progress?: Progress): Promise<DashboardD
 /** Emails for one lead, fetched on demand. */
 export function getLeadEmails(leadId: string): Promise<EmailActivity[]> {
   return loadLeadEmails(leadId);
+}
+
+/** Notes of one lead (count + newest added time), fetched on demand. */
+export function getLeadNotes(leadId: string): Promise<NoteSummary> {
+  return loadLeadNotes(leadId);
 }
 
 /** Full content of one email, fetched from Zoho and cached per email. */

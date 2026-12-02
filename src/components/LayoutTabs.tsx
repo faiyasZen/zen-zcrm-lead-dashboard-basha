@@ -12,7 +12,7 @@ interface Props {
   views: LeadView[];
   /** Exact lead totals per layout id (All time). */
   totals?: Record<string, number>;
-  /** Escalated leads (all layouts): open leads whose newest email has no reply after 24 hours, or no email 24 hours after creation. */
+  /** Escalated leads (all layouts): open leads with no modification, email or note in 24 hours. */
   escalated?: EscalatedSummary;
   onOpenEscalated?: () => void;
 }
@@ -20,9 +20,11 @@ interface Props {
 export interface EscalatedSummary {
   /** Escalated leads found so far. */
   count: number;
-  /** Leads whose emails have been checked / are to be checked. */
+  /** Leads not modified in 24 hours whose emails & notes have been checked / are to be checked. */
   checked: number;
-  total: number;
+  toCheck: number;
+  /** Open leads (the ones that can escalate). */
+  open: number;
 }
 
 export function LayoutTabs({ layouts, selectedId, onSelect, views, totals, escalated, onOpenEscalated }: Props) {
@@ -67,7 +69,7 @@ export function LayoutTabs({ layouts, selectedId, onSelect, views, totals, escal
       {escalated && (
         <button
           onClick={onOpenEscalated}
-          title="Open leads whose newest email has had no reply for 24 hours"
+          title="Open leads not modified, with no email (sent or received) and no note added for 24 hours"
           className="group relative snap-start shrink-0 min-w-[200px] flex-1 text-left rounded-2xl p-4 transition-all bg-white/60 hover:bg-white hover:shadow-md hover:shadow-slate-900/5 ring-1 ring-inset ring-rose-200/70 hover:ring-rose-300"
         >
           <div className="relative flex items-center gap-3">
@@ -76,12 +78,12 @@ export function LayoutTabs({ layouts, selectedId, onSelect, views, totals, escal
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold truncate text-slate-700">Escalated</p>
-              <p className="text-[11px] text-slate-500 truncate">No email reply in 24 hrs</p>
+              <p className="text-[11px] text-slate-500 truncate">No update, email or note in 24 hrs</p>
             </div>
             <div className="text-right">
               <AnimatedNumber value={escalated.count} className={`text-xl font-bold leading-none ${escalated.count ? 'text-rose-600' : 'text-slate-900'}`} />
               <p className="text-[10px] font-medium text-slate-400 mt-1 whitespace-nowrap">
-                {escalated.checked < escalated.total ? `checking ${escalated.checked}/${escalated.total}…` : `of ${escalated.total} open`}
+                {escalated.checked < escalated.toCheck ? `checking ${escalated.checked}/${escalated.toCheck}…` : `of ${escalated.open} open`}
               </p>
             </div>
           </div>

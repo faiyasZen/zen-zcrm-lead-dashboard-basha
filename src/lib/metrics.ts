@@ -82,6 +82,33 @@ export function buildLeadViews(data: DashboardData, now: number): Map<string, Le
   return views;
 }
 
+/** The most recent touch of a lead, and what it was. */
+export interface TouchPoint {
+  at: string;
+  kind: 'modified' | 'email' | 'note';
+}
+
+export const TOUCH_LABEL: Record<TouchPoint['kind'], string> = {
+  modified: 'Record modified',
+  email: 'Email',
+  note: 'Note added',
+};
+
+/**
+ * Last touch of a lead: the most recent of its Modified_Time, newest email and newest note
+ * (the same three times the Escalated check uses). Unknown or missing times are skipped.
+ */
+export function latestTouch(v: LeadView, emailAt?: string | null, noteAt?: string | null): TouchPoint | undefined {
+  let best: TouchPoint | undefined;
+  const consider = (at: string | null | undefined, kind: TouchPoint['kind']) => {
+    if (at && Date.parse(at) && (!best || Date.parse(at) > Date.parse(best.at))) best = { at, kind };
+  };
+  consider(v.lead.modifiedAt, 'modified');
+  consider(emailAt, 'email');
+  consider(noteAt, 'note');
+  return best;
+}
+
 export const NEEDS_FOLLOW_UP: FollowUpState[] = ['overdue', 'never', 'stale', 'no-next-step'];
 
 export function countBy<T>(items: T[], key: (t: T) => string | undefined): Map<string, number> {

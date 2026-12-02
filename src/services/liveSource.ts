@@ -7,6 +7,7 @@
  *   tasks     COQL  Tasks  where What_Id in (<lead ids>)
  *   meetings  COQL  Events where What_Id in (<lead ids>)
  *   emails    Leads/<id>/Emails related list, loaded when a lead is opened
+ *   notes     Leads/<id>/Notes related list, counted for the rows of a lead list
  */
 import { outcomeOf } from '../config/layouts';
 import type {
@@ -19,10 +20,23 @@ import type {
   LayoutStats,
   Lead,
   MeetingActivity,
+  NoteSummary,
   StatusDef,
   TaskActivity,
 } from '../types';
-import { coql, executeFunction, getAllRecords, getLayouts, initZoho, pool, prepareRecordLinks, searchByCriteria, type ZohoRecord } from './zohoSdk';
+import {
+  coql,
+  executeFunction,
+  getAllRecords,
+  getLayouts,
+  getRelatedRecords,
+  initZoho,
+  pool,
+  prepareRecordLinks,
+  searchByCriteria,
+  type Page,
+  type ZohoRecord,
+} from './zohoSdk';
 
 export type Progress = (message: string) => void;
 
@@ -42,7 +56,7 @@ const PARALLEL = 4;
 
 const LEAD_FIELDS = [
   'First_Name', 'Last_Name', 'Full_Name', 'Email', 'Phone', 'Mobile', 'Company', 'Lead_Source',
-  'Lead_Status', 'Stage', 'Owner', 'Created_Time', 'Last_Activity_Time', 'Layout', 'Converted__s',
+  'Lead_Status', 'Stage', 'Owner', 'Created_Time', 'Modified_Time', 'Last_Activity_Time', 'Layout', 'Converted__s',
 ];
 const TASK_FIELDS = ['Subject', 'Due_Date', 'Status', 'Priority', 'Owner', 'What_Id', 'Closed_Time', 'Created_Time'];
 const EVENT_FIELDS = ['Event_Title', 'Start_DateTime', 'End_DateTime', 'Venue', 'Owner', 'What_Id'];
@@ -80,6 +94,27 @@ export async function loadLiveData(progress: Progress = () => {}): Promise<Dashb
   );
 
   return { layouts, leads, activities, fetchedAt: Date.now(), layoutStats };
+}
+
+/** Notes of one lead (Leads/<id>/Notes related list): how many, and when the newest was added. */
+export async function loadLeadNotes(leadId: string): Promise<NoteSummary> {
+  await initZoho();
+  let count = 0;
+  let newest = 0;
+  for (let page = 1; ; page++) {
+    let res: Page<ZohoRecord>;
+    try {
+      res = await getRelatedRecords('Leads', leadId, 'Notes', page, PAGE);
+    } catch (err) {
+      // A lead without notes is answered with 204 "no content", which the SDK may report as an error.
+      if (/\b204\b|no\s*_?content/i.test(JSON.stringify((err as { zoho?: unknown })?.zoho ?? String(err)))) break;
+      throw err;
+    }
+    count += res.data.length;
+    for (const n of res.data) newest = Math.max(newest, Date.parse(n.Created_Time) || 0);
+    if (!res.more || !res.data.length) break;
+  }
+  return { count, newestAt: newest ? new Date(newest).toISOString() : null };
 }
 
 /** Deluge standalone function (see zoho/get_lead_emails.dg) that runs zoho.crm.v8.getRelatedRecords. */
@@ -239,6 +274,7 @@ function mapLead(r: ZohoRecord, layout: LayoutDef): Lead {
     layoutId: layout.id,
     status: typeof status === 'string' && status !== NONE ? status : '',
     createdAt: r.Created_Time ?? new Date(0).toISOString(),
+    modifiedAt: typeof r.Modified_Time === 'string' ? r.Modified_Time : undefined,
     lastActivityAt: typeof r.Last_Activity_Time === 'string' ? r.Last_Activity_Time : undefined,
     converted: r.Converted__s === true,
   };

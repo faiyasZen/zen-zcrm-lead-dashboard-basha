@@ -11,6 +11,8 @@ interface Entry {
   activity: string;
   checkedAt: number;
   newest: NewestEmail | null;
+  /** How many emails the lead had (missing in entries saved before counts were kept). */
+  count?: number;
 }
 
 const KEY = 'zencrm.escalation.v1';
@@ -57,13 +59,28 @@ function save(): void {
  * (never checked, activity since, or too old). `null` means "checked: no emails".
  */
 export function cachedNewestEmail(leadId: string, activity: string | undefined, now: number): NewestEmail | null | undefined {
-  const e = all()[leadId];
-  if (!e || e.activity !== (activity ?? '')) return undefined;
-  const maxAge = e.activity ? MAX_AGE_MS : MAX_AGE_NO_ACTIVITY_MS;
-  return now - e.checkedAt <= maxAge ? e.newest : undefined;
+  const e = validEntry(leadId, activity, now);
+  return e ? e.newest : undefined;
 }
 
-export function rememberNewestEmail(leadId: string, activity: string | undefined, newest: NewestEmail | null): void {
-  all()[leadId] = { activity: activity ?? '', checkedAt: Date.now(), newest };
+/** The lead's email count as last checked, or undefined when unknown or it must be checked again. */
+export function cachedEmailCount(leadId: string, activity: string | undefined, now: number): number | undefined {
+  return validEntry(leadId, activity, now)?.count;
+}
+
+function validEntry(leadId: string, activity: string | undefined, now: number): Entry | undefined {
+  const e = all()[leadId];
+  return e && isFresh(e, activity, now) ? e : undefined;
+}
+
+/** A cached check still holds: the lead had no activity since, and it isn't too old. */
+export function isFresh(e: { activity: string; checkedAt: number }, activity: string | undefined, now: number): boolean {
+  if (e.activity !== (activity ?? '')) return false;
+  const maxAge = e.activity ? MAX_AGE_MS : MAX_AGE_NO_ACTIVITY_MS;
+  return now - e.checkedAt <= maxAge;
+}
+
+export function rememberNewestEmail(leadId: string, activity: string | undefined, newest: NewestEmail | null, count: number): void {
+  all()[leadId] = { activity: activity ?? '', checkedAt: Date.now(), newest, count };
   save();
 }

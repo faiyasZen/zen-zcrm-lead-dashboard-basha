@@ -20,6 +20,13 @@ export interface LayoutDef {
   statuses: StatusDef[];
 }
 
+/** A lead's notes, as far as the dashboard needs them. */
+export interface NoteSummary {
+  count: number;
+  /** Created_Time (added time) of the newest note; null when the lead has no notes. */
+  newestAt: string | null;
+}
+
 export interface Lead {
   id: string;
   name: string;
@@ -31,6 +38,8 @@ export interface Lead {
   layoutId: string;
   status: string;
   createdAt: string; // ISO
+  /** Zoho Modified_Time: changes whenever the lead record is edited. */
+  modifiedAt?: string;
   /** Zoho Last_Activity_Time: changes when an email, task, meeting or note is added. */
   lastActivityAt?: string;
   /** Why a closed lead did not convert (Zoho has no such field; the closed status is used instead). */

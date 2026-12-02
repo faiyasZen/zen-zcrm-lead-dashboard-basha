@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { AlarmClock, CalendarClock, ChevronRight, Clock, Eye, Layers, Search, SearchX, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { AlarmClock, CalendarClock, ChevronRight, Clock, Eye, Layers, Mail, Search, SearchX, StickyNote, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { dayAndTime, relative } from '../lib/date';
-import { countBy, openWorkLabel } from '../lib/metrics';
+import { countBy, openWorkLabel, TOUCH_LABEL, type TouchPoint } from '../lib/metrics';
 import type { FollowUpState, LayoutDef, LeadView } from '../types';
 import { CloseButton, Modal } from './ui/overlays';
 import { Avatar, EmptyState, FOLLOW_UP_META, FollowUpBadge, LayoutBadge, layoutLook, StatusChip } from './ui/primitives';
@@ -17,11 +17,22 @@ export interface LeadListRequest {
   byLayout?: boolean;
 }
 
+/** A per-lead count, or where loading it stands. */
+export type Count = number | 'loading' | 'error';
+
 interface Props {
   request: LeadListRequest | null;
   views: Map<string, LeadView>;
   /** All layouts, in the dashboard's tab order (keeps the same colours/icons). */
   layouts: LayoutDef[];
+  /** Last touch per lead: most recent of Modified_Time, newest email and newest note. */
+  touches: Map<string, TouchPoint>;
+  /** Emails per lead; a lead missing here has not been checked yet. */
+  emailCounts: Map<string, Count>;
+  /** Notes per lead; a lead missing here has not been counted yet. */
+  noteCounts: Map<string, Count>;
+  /** Load the counts of shown rows that are not known yet. */
+  onNeedCounts: (need: { emails: string[]; notes: string[] }) => void;
   now: number;
   onClose: () => void;
   onSelectLead: (id: string) => void;
@@ -37,9 +48,9 @@ const PAGE = 30;
 const DEFAULT_ACCENT = '#6366f1';
 /** Order of follow-up states in the summary strip. */
 const STATE_ORDER: FollowUpState[] = ['overdue', 'never', 'stale', 'no-next-step', 'on-track', 'converted', 'closed'];
-const GRID = 'md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.1fr)_20px]';
+const GRID = 'md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.6fr)_minmax(0,0.6fr)_20px]';
 
-export function LeadsModal({ request, views, layouts, now, onClose, onSelectLead }: Props) {
+export function LeadsModal({ request, views, layouts, touches, emailCounts, noteCounts, onNeedCounts, now, onClose, onSelectLead }: Props) {
   const [query, setQuery] = useState('');
   const [layoutId, setLayoutId] = useState<string | 'all'>('all');
   const [state, setState] = useState<FollowUpState | 'all'>('all');
@@ -73,9 +84,14 @@ export function LeadsModal({ request, views, layouts, now, onClose, onSelectLead
   const stateCounts = useMemo(() => countBy(layoutItems, (v) => v.followUp), [layoutItems]);
   const states = STATE_ORDER.filter((s) => stateCounts.get(s));
 
+  // Read by the sort without being a dependency: the order is set when the list, filters or sort change,
+  // not each time an email / note time arrives (rows would jump, and pull in more rows to load).
+  const touchesRef = useRef(touches);
+  touchesRef.current = touches;
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const touch = (v: LeadView) => (v.lastTouch ? Date.parse(v.lastTouch.at) : 0);
+    // Untouched longest first: by last touch; a lead with none counts as untouched since it was created.
+    const touch = (v: LeadView) => Date.parse(touchesRef.current.get(v.lead.id)?.at ?? v.lead.createdAt) || 0;
     return layoutItems
       .filter((v) => state === 'all' || v.followUp === state)
       .filter((v) => !q || [v.lead.name, v.lead.company, v.lead.email, v.lead.owner].some((s) => s.toLowerCase().includes(q)))
@@ -89,7 +105,15 @@ export function LeadsModal({ request, views, layouts, now, onClose, onSelectLead
   }, [layoutItems, query, state, sort]);
 
   const accent = request?.color ?? DEFAULT_ACCENT;
-  const shown = rows.slice(0, limit);
+  const shown = useMemo(() => rows.slice(0, limit), [rows, limit]);
+
+  // Email & note counts of the shown rows: load the ones not known yet ("Load more" asks for the next page).
+  useEffect(() => {
+    if (!request) return;
+    const missing = (counts: Map<string, Count>) => shown.map((v) => v.lead.id).filter((id) => counts.get(id) === undefined);
+    const need = { emails: missing(emailCounts), notes: missing(noteCounts) };
+    if (need.emails.length || need.notes.length) onNeedCounts(need);
+  }, [request, shown, emailCounts, noteCounts, onNeedCounts]);
 
   return (
     <Modal open={!!request} onClose={onClose} label={request?.title ?? 'Leads'}>
@@ -194,6 +218,8 @@ export function LeadsModal({ request, views, layouts, now, onClose, onSelectLead
             <span>Status & follow-up</span>
             <span>Last touch</span>
             <span>Next step</span>
+            <span>Email</span>
+            <span>Notes</span>
             <span />
           </div>
 
@@ -212,7 +238,7 @@ export function LeadsModal({ request, views, layouts, now, onClose, onSelectLead
                       animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 12) * 0.015 } }}
                       exit={{ opacity: 0 }}
                     >
-                      <Row v={v} now={now} layoutLabel={byLayout && layoutId === 'all' ? { name: v.layout.name, look: lookById.get(v.layout.id) } : undefined} onClick={() => onSelectLead(v.lead.id)} />
+                      <Row v={v} now={now} touched={touches.get(v.lead.id)} emailCount={emailCounts.get(v.lead.id)} noteCount={noteCounts.get(v.lead.id)} layoutLabel={byLayout && layoutId === 'all' ? { name: v.layout.name, look: lookById.get(v.layout.id) } : undefined} onClick={() => onSelectLead(v.lead.id)} />
                     </motion.li>
                   ))}
                 </AnimatePresence>
@@ -249,17 +275,25 @@ export function LeadsModal({ request, views, layouts, now, onClose, onSelectLead
 function Row({
   v,
   now,
+  touched,
+  emailCount,
+  noteCount,
   layoutLabel,
   onClick,
 }: {
   v: LeadView;
   now: number;
+  /** Most recent of Modified_Time, newest email and newest note. */
+  touched?: TouchPoint;
+  /** undefined = not checked yet (it is being requested). */
+  emailCount?: Count;
+  noteCount?: Count;
   /** Shown when the list mixes layouts. */
   layoutLabel?: { name: string; look?: ReturnType<typeof layoutLook> };
   onClick: () => void;
 }) {
   const overdue = v.overdue.length;
-  const open = v.lastTouch ? null : openWorkLabel(v);
+  const open = touched ? null : openWorkLabel(v);
   return (
     <button
       onClick={onClick}
@@ -292,11 +326,14 @@ function Row({
       <span className="flex items-start gap-1.5 text-xs min-w-0">
         <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-px" />
         <span className="md:hidden text-slate-400">Last touch</span>
-        {v.lastTouch ? (
-          <span className="text-slate-700 truncate" title={v.lastTouch.subject}>{relative(v.lastTouch.at, now)}</span>
+        {touched ? (
+          <span className="min-w-0" title={`${TOUCH_LABEL[touched.kind]} · ${new Date(touched.at).toLocaleString()}`}>
+            <span className="block text-slate-700 truncate leading-tight">{relative(touched.at, now)}</span>
+            <span className="block text-[11px] text-slate-400 truncate mt-0.5">{TOUCH_LABEL[touched.kind]}</span>
+          </span>
         ) : (
-          <span className="min-w-0" title="No completed task or past meeting is linked to this lead">
-            <span className="block text-slate-400 leading-tight">No completed activity</span>
+          <span className="min-w-0" title="No modification, email or note recorded for this lead">
+            <span className="block text-slate-400 leading-tight">No activity yet</span>
             {open && (
               <span className={`block text-[11px] font-medium mt-0.5 truncate ${open.overdue ? 'text-rose-600' : 'text-slate-500'}`}>
                 {open.text}
@@ -328,8 +365,28 @@ function Row({
         )}
       </span>
 
+      <CountCell icon={Mail} label="Emails" count={emailCount} errorHint="Emails could not be loaded — open the lead to retry" />
+      <CountCell icon={StickyNote} label="Notes" count={noteCount} errorHint="Notes could not be loaded — reload the dashboard to retry" />
+
       <ChevronRight className="hidden md:block w-4 h-4 text-slate-300 group-hover:text-indigo-500 group-hover:translate-x-0.5 transition" />
     </button>
+  );
+}
+
+/** A lead's email or note count: the number, "…" while loading, "—" when it could not be loaded. */
+function CountCell({ icon: Icon, label, count, errorHint }: { icon: LucideIcon; label: string; count?: Count; errorHint: string }) {
+  return (
+    <span className="flex items-center gap-1.5 text-xs min-w-0">
+      <Icon className={`w-3.5 h-3.5 shrink-0 ${typeof count === 'number' && count > 0 ? 'text-indigo-500' : 'text-slate-300'}`} />
+      <span className="md:hidden text-slate-400">{label}</span>
+      {typeof count === 'number' ? (
+        <span className={`tabular-nums ${count ? 'font-semibold text-slate-700' : 'text-slate-400'}`}>{count.toLocaleString()}</span>
+      ) : count === 'error' ? (
+        <span className="text-slate-400" title={errorHint}>—</span>
+      ) : (
+        <span className="text-slate-400 animate-pulse" title={`Loading ${label.toLowerCase()}…`}>…</span>
+      )}
+    </span>
   );
 }
 
