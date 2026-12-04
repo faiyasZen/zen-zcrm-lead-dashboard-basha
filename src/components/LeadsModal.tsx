@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { AlarmClock, CalendarClock, ChevronRight, Clock, Eye, Layers, Mail, Search, SearchX, StickyNote, X, type LucideIcon } from 'lucide-react';
+import { AlarmClock, CalendarClock, ChevronRight, Clock, Eye, History, Layers, Mail, Search, SearchX, StickyNote, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { dayAndTime, relative } from '../lib/date';
 import { countBy, openWorkLabel, TOUCH_LABEL, type TouchPoint } from '../lib/metrics';
+import { durationLabel, isStatusStuck, type StatusHistoryMap, type StatusSince } from '../lib/statusHistory';
 import type { FollowUpState, LayoutDef, LeadView } from '../types';
 import { CloseButton, Modal } from './ui/overlays';
 import { Avatar, EmptyState, FOLLOW_UP_META, FollowUpBadge, LayoutBadge, layoutLook, StatusChip } from './ui/primitives';
@@ -27,6 +28,8 @@ interface Props {
   layouts: LayoutDef[];
   /** Last touch per lead: most recent of Modified_Time, newest email and newest note. */
   touches: Map<string, TouchPoint>;
+  /** Newest Lead Status History change per lead (undefined while loading or unavailable). */
+  statusSince?: StatusHistoryMap;
   /** Emails per lead; a lead missing here has not been checked yet. */
   emailCounts: Map<string, Count>;
   /** Notes per lead; a lead missing here has not been counted yet. */
@@ -50,7 +53,7 @@ const DEFAULT_ACCENT = '#6366f1';
 const STATE_ORDER: FollowUpState[] = ['overdue', 'never', 'stale', 'no-next-step', 'on-track', 'converted', 'closed'];
 const GRID = 'md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.6fr)_minmax(0,0.6fr)_20px]';
 
-export function LeadsModal({ request, views, layouts, touches, emailCounts, noteCounts, onNeedCounts, now, onClose, onSelectLead }: Props) {
+export function LeadsModal({ request, views, layouts, touches, statusSince, emailCounts, noteCounts, onNeedCounts, now, onClose, onSelectLead }: Props) {
   const [query, setQuery] = useState('');
   const [layoutId, setLayoutId] = useState<string | 'all'>('all');
   const [state, setState] = useState<FollowUpState | 'all'>('all');
@@ -238,7 +241,7 @@ export function LeadsModal({ request, views, layouts, touches, emailCounts, note
                       animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 12) * 0.015 } }}
                       exit={{ opacity: 0 }}
                     >
-                      <Row v={v} now={now} touched={touches.get(v.lead.id)} emailCount={emailCounts.get(v.lead.id)} noteCount={noteCounts.get(v.lead.id)} layoutLabel={byLayout && layoutId === 'all' ? { name: v.layout.name, look: lookById.get(v.layout.id) } : undefined} onClick={() => onSelectLead(v.lead.id)} />
+                      <Row v={v} now={now} touched={touches.get(v.lead.id)} since={statusSince?.[v.lead.id]}emailCount={emailCounts.get(v.lead.id)} noteCount={noteCounts.get(v.lead.id)} layoutLabel={byLayout && layoutId === 'all' ? { name: v.layout.name, look: lookById.get(v.layout.id) } : undefined} onClick={() => onSelectLead(v.lead.id)} />
                     </motion.li>
                   ))}
                 </AnimatePresence>
@@ -276,6 +279,7 @@ function Row({
   v,
   now,
   touched,
+  since,
   emailCount,
   noteCount,
   layoutLabel,
@@ -285,6 +289,8 @@ function Row({
   now: number;
   /** Most recent of Modified_Time, newest email and newest note. */
   touched?: TouchPoint;
+  /** Newest Lead Status History change of this lead. */
+  since?: StatusSince;
   /** undefined = not checked yet (it is being requested). */
   emailCount?: Count;
   noteCount?: Count;
@@ -320,6 +326,7 @@ function Row({
       <span className="flex flex-wrap md:flex-col md:items-start gap-1.5 min-w-0">
         <StatusChip status={v.status} className="max-w-full" />
         <FollowUpBadge state={v.followUp} />
+        {since && v.status.outcome === 'open' && <StatusAge since={since} status={v.status.label} now={now} />}
       </span>
 
       {/* Last touch */}
@@ -370,6 +377,22 @@ function Row({
 
       <ChevronRight className="hidden md:block w-4 h-4 text-slate-300 group-hover:text-indigo-500 group-hover:translate-x-0.5 transition" />
     </button>
+  );
+}
+
+/** How long the lead has been in its status (Lead Status History); 24+ hours = no action taken. */
+function StatusAge({ since, status, now }: { since: StatusSince; status: string; now: number }) {
+  const stuck = isStatusStuck(since, now);
+  const age = durationLabel(since.at, now);
+  const title = `Last status change ${new Date(since.at).toLocaleString()}${since.by ? ` by ${since.by}` : ''}`;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 max-w-full rounded-md px-1.5 py-0.5 text-[11px] font-medium ${stuck ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'text-slate-500'}`}
+      title={title}
+    >
+      <History className="w-3 h-3 shrink-0" />
+      <span className="truncate">{stuck ? `${status} for ${age} · no action taken` : `In ${status} for ${age}`}</span>
+    </span>
   );
 }
 

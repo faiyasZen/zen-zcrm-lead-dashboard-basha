@@ -1,5 +1,6 @@
 import type { DashboardData, EmailActivity, EmailContent, NoteSummary } from '../types';
-import { loadEmailContent, loadLeadEmails, loadLeadNotes, loadLiveData, type Progress } from './liveSource';
+import type { StatusHistoryMap } from '../lib/statusHistory';
+import { loadEmailContent, loadLeadEmails, loadLeadNotes, loadLeadStatusHistory, loadLiveData, type Progress } from './liveSource';
 import { isInsideZoho, openRecordInNewTab } from './zohoSdk';
 
 /**
@@ -20,6 +21,11 @@ export function getLeadEmails(leadId: string): Promise<EmailActivity[]> {
 /** Notes of one lead (count + newest added time), fetched on demand. */
 export function getLeadNotes(leadId: string): Promise<NoteSummary> {
   return loadLeadNotes(leadId);
+}
+
+/** Newest Lead Status History change per lead (when each lead last changed status). */
+export function getLeadStatusHistory(leadIds: string[]): Promise<StatusHistoryMap> {
+  return loadLeadStatusHistory(leadIds);
 }
 
 /** Full content of one email, fetched from Zoho and cached per email. */

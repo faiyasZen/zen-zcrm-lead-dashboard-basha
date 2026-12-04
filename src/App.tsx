@@ -15,7 +15,8 @@ import { canEscalate, isEscalated, newestEmail, notModifiedRecently } from './li
 import { cachedEmailCount, cachedNewestEmail, rememberNewestEmail } from './lib/escalationCache';
 import { buildLeadViews, isOpenItem, isTouch, latestTouch, type TouchPoint } from './lib/metrics';
 import { cachedNoteCount, cachedNotes, rememberNotes } from './lib/noteCache';
-import { getLeadEmails, getLeadNotes, loadDashboardData, openLeadInZoho } from './services/dataSource';
+import { isStatusStuck, type StatusHistoryMap } from './lib/statusHistory';
+import { getLeadEmails, getLeadNotes, getLeadStatusHistory, loadDashboardData, openLeadInZoho } from './services/dataSource';
 import type { DashboardData, DateRange, EmailActivity, LeadView, NoteSummary } from './types';
 
 /** Leads whose emails the activity feed loads per click (one Deluge call each). */
@@ -37,6 +38,8 @@ export default function App() {
   const [emails, setEmails] = useState<Record<string, EmailActivity[] | 'loading' | 'error'>>({});
   const [emailErrors, setEmailErrors] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, NoteSummary | 'loading' | 'error'>>({});
+  // Newest Lead Status History change per open lead (loaded in the background after the leads).
+  const [statusHistory, setStatusHistory] = useState<StatusHistoryMap | 'loading' | 'error'>('loading');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -188,6 +191,24 @@ export default function App() {
       alive = false;
     };
   }, [escalationLeads, fetchEmails, fetchNotes, now]);
+  // Lead Status History of open leads: one bulk read per dashboard load.
+  useEffect(() => {
+    if (!views.size) return;
+    let alive = true;
+    setStatusHistory('loading');
+    const ids = [...views.values()].filter(canEscalate).map((v) => v.lead.id);
+    getLeadStatusHistory(ids)
+      .then((map) => alive && setStatusHistory(map))
+      .catch((err) => {
+        console.warn('[Zoho] Lead Status History failed', err);
+        if (alive) setStatusHistory('error');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [views]);
+  const statusSince = typeof statusHistory === 'object' ? statusHistory : undefined;
+
   const escalated = useMemo(() => {
     const leadIds: string[] = [];
     let checked = 0;
@@ -205,15 +226,23 @@ export default function App() {
       checked++;
       if (isEscalated(v, email, note.newestAt, now)) leadIds.push(v.lead.id);
     }
+    // Also escalated: open leads whose newest Lead Status History change is 24+ hours old (status not moved).
+    if (statusSince) {
+      const have = new Set(leadIds);
+      const stuck = [...views.values()]
+        .filter((v) => !have.has(v.lead.id) && canEscalate(v) && isStatusStuck(statusSince[v.lead.id], now))
+        .sort((a, b) => Date.parse(b.lead.createdAt) - Date.parse(a.lead.createdAt));
+      for (const v of stuck) leadIds.push(v.lead.id);
+    }
     return { leadIds, count: leadIds.length, checked, toCheck: escalationLeads.length, open: openLeadCount };
-  }, [escalationLeads, emails, notes, now, openLeadCount]);
+  }, [escalationLeads, emails, notes, now, openLeadCount, statusSince, views]);
   const openEscalated = () =>
     setList({
       title: 'Escalated',
       subtitle:
-        escalated.checked < escalated.toCheck
-          ? `All layouts · no update, email or note in 24 hrs · checked ${escalated.checked} of ${escalated.toCheck} leads so far`
-          : 'All layouts · no update, email or note in 24 hrs',
+        `All layouts · no update, email or note in 24 hrs, or status unchanged 24+ hrs` +
+        (escalated.checked < escalated.toCheck ? ` · checked ${escalated.checked} of ${escalated.toCheck} leads so far` : '') +
+        (statusHistory === 'loading' ? ' · loading status history…' : statusHistory === 'error' ? ' · status history unavailable' : ''),
       leadIds: escalated.leadIds,
       color: '#e11d48',
       byLayout: true,
@@ -403,7 +432,7 @@ export default function App() {
         )}
       </main>
 
-      <LeadsModal request={list} views={views} layouts={layouts} touches={listTouches} emailCounts={listEmailCounts} noteCounts={listNoteCounts} onNeedCounts={loadCountsFor} now={now} onClose={() => setList(null)} onSelectLead={setLeadId} />
+      <LeadsModal request={list} views={views} layouts={layouts} touches={listTouches} statusSince={statusSince} emailCounts={listEmailCounts} noteCounts={listNoteCounts} onNeedCounts={loadCountsFor} now={now} onClose={() => setList(null)} onSelectLead={setLeadId} />
       <LeadDrawer
         view={drawerView}
         now={now}

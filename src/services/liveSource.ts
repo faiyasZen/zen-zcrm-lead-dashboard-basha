@@ -8,8 +8,10 @@
  *   meetings  COQL  Events where What_Id in (<lead ids>)
  *   emails    Leads/<id>/Emails related list, loaded when a lead is opened
  *   notes     Leads/<id>/Notes related list, counted for the rows of a lead list
+ *   status    COQL  Lead_Status_History where Full_Name in (<open lead ids>)  (newest change per lead)
  */
 import { outcomeOf } from '../config/layouts';
+import type { StatusHistoryMap } from '../lib/statusHistory';
 import type {
   Activity,
   DashboardData,
@@ -115,6 +117,55 @@ export async function loadLeadNotes(leadId: string): Promise<NoteSummary> {
     if (!res.more || !res.data.length) break;
   }
   return { count, newestAt: newest ? new Date(newest).toISOString() : null };
+}
+
+/* ------------------------------------------------------------------ */
+/* Lead Status History                                                 */
+/* ------------------------------------------------------------------ */
+
+/** Zoho field-tracker module of Lead_Status changes; `Full_Name` is its lookup to the lead. */
+const STATUS_HISTORY_MODULE = 'Lead_Status_History';
+const STATUS_HISTORY_FIELDS = ['Full_Name', 'Lead_Status', 'Moved_To__s', 'Modified_Time', 'Modified_By'];
+/** Fallback scan: newest history rows read when COQL is refused (200 per page). */
+const STATUS_HISTORY_SCAN_PAGES = 50;
+
+/**
+ * Newest Lead Status History row per lead: when each lead last changed status.
+ * COQL `where Full_Name in (...)` in chunks of 50; if COQL is refused, scans the module newest first.
+ */
+export async function loadLeadStatusHistory(leadIds: string[]): Promise<StatusHistoryMap> {
+  await initZoho();
+  const out: StatusHistoryMap = {};
+  if (!leadIds.length) return out;
+  const keep = (r: ZohoRecord) => {
+    const leadId = r.Full_Name?.id != null ? String(r.Full_Name.id) : '';
+    const at = typeof r.Modified_Time === 'string' ? r.Modified_Time : '';
+    if (!leadId || !at) return;
+    const prev = out[leadId];
+    if (prev && Date.parse(prev.at) >= Date.parse(at)) return;
+    const moved = typeof r.Moved_To__s === 'string' && r.Moved_To__s !== NONE ? r.Moved_To__s : '';
+    const status = typeof r.Lead_Status === 'string' && r.Lead_Status !== NONE ? r.Lead_Status : '';
+    out[leadId] = { at, status: moved || status, by: r.Modified_By?.name ?? undefined };
+  };
+  try {
+    const chunks: string[][] = [];
+    for (let i = 0; i < leadIds.length; i += IN_CHUNK) chunks.push(leadIds.slice(i, i + IN_CHUNK));
+    await pool(chunks, PARALLEL, async (ids) => {
+      const list = ids.map((id) => `'${id}'`).join(', ');
+      const rows = await coqlAll(`select ${STATUS_HISTORY_FIELDS.join(', ')} from ${STATUS_HISTORY_MODULE} where Full_Name in (${list})`);
+      rows.forEach(keep);
+    });
+    return out;
+  } catch (err) {
+    console.warn('[Zoho] COQL Lead Status History failed, scanning newest history rows instead', err);
+  }
+  const wanted = new Set(leadIds);
+  for (let page = 1; page <= STATUS_HISTORY_SCAN_PAGES; page++) {
+    const { data, more } = await getAllRecords(STATUS_HISTORY_MODULE, page, 'Modified_Time');
+    data.filter((r) => wanted.has(String(r.Full_Name?.id ?? ''))).forEach(keep);
+    if (!more || !data.length) break;
+  }
+  return out;
 }
 
 /** Deluge standalone function (see zoho/get_lead_emails.dg) that runs zoho.crm.v8.getRelatedRecords. */
