@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Activity, Eye, RefreshCw } from 'lucide-react';
+import { Activity, Eye, RefreshCw, UsersRound } from 'lucide-react';
 import { DATE_RANGES } from '../lib/date';
 import type { DateRange } from '../types';
 
@@ -9,11 +9,21 @@ interface Props {
   onRefresh: () => void;
   refreshing: boolean;
   fetchedAt?: number;
+  /** Top-level page: Lead Pulse or the Owner Scorecard. */
+  page?: Page;
+  onPageChange?: (p: Page) => void;
 }
+
+export type Page = 'pulse' | 'owners';
+
+const PAGES: { id: Page; label: string; icon: typeof Activity }[] = [
+  { id: 'pulse', label: 'Lead Pulse', icon: Activity },
+  { id: 'owners', label: 'Tasks', icon: UsersRound },
+];
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
-export function TopBar({ range, onRangeChange, onRefresh, refreshing, fetchedAt }: Props) {
+export function TopBar({ range, onRangeChange, onRefresh, refreshing, fetchedAt, page = 'pulse', onPageChange }: Props) {
   return (
     <header className="max-w-[1400px] mx-auto px-4 sm:px-6 pt-5 pb-4 flex flex-wrap items-center gap-x-6 gap-y-3">
       <div className="flex items-center gap-3 min-w-0 mr-auto">
@@ -27,6 +37,33 @@ export function TopBar({ range, onRangeChange, onRefresh, refreshing, fetchedAt 
             {fetchedAt && <span className="hidden sm:inline">· updated {timeFmt.format(fetchedAt)}</span>}
           </p>
         </div>
+        {onPageChange && (
+          <div className="ml-2 flex p-1 rounded-xl bg-white ring-1 ring-slate-200 shadow-sm" role="tablist" aria-label="Page">
+            {PAGES.map((p) => {
+              const Icon = p.icon;
+              const active = p.id === page;
+              return (
+                <button
+                  key={p.id}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onPageChange(p.id)}
+                  className={`relative flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${active ? 'text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="page-pill"
+                      className="absolute inset-0 rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    />
+                  )}
+                  <Icon className="relative w-3.5 h-3.5" />
+                  <span className="relative whitespace-nowrap">{p.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-2 flex-wrap">

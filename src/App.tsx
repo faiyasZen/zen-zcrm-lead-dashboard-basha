@@ -7,8 +7,9 @@ import { ClosedReasons, FollowUpGaps, LeadFlowChart } from './components/Insight
 import { LayoutTabs } from './components/LayoutTabs';
 import { LeadDrawer } from './components/LeadDrawer';
 import { LeadsModal, type Count, type LeadListRequest } from './components/LeadsModal';
+import { OwnerScorecard } from './components/OwnerScorecard';
 import { StatusBoard } from './components/StatusBoard';
-import { TopBar } from './components/TopBar';
+import { TopBar, type Page } from './components/TopBar';
 import { EmptyState } from './components/ui/primitives';
 import { DATE_RANGES, inRange } from './lib/date';
 import { canEscalate, isEscalated, newestEmail, notModifiedRecently } from './lib/escalation';
@@ -33,6 +34,8 @@ export default function App() {
   const [leadId, setLeadId] = useState<string | null>(null);
   // Kept when switching layouts.
   const [view, setView] = useState<View>('leads');
+  // Top-level page: Lead Pulse (default) or Owner Scorecard.
+  const [page, setPage] = useState<Page>('pulse');
   const [progress, setProgress] = useState('Loading…');
   // Live mode: emails are fetched when a lead is opened.
   const [emails, setEmails] = useState<Record<string, EmailActivity[] | 'loading' | 'error'>>({});
@@ -66,6 +69,7 @@ export default function App() {
   const rangeViews = useMemo(() => [...views.values()].filter((v) => inRange(v.lead.createdAt, range, now)), [views, range, now]);
   const layoutAll = useMemo(() => [...views.values()].filter((v) => v.layout.id === layout?.id), [views, layout]);
   const layoutViews = useMemo(() => rangeViews.filter((v) => v.layout.id === layout?.id), [rangeViews, layout]);
+  const allViews = useMemo(() => [...views.values()], [views]);
   const rangeLabel = DATE_RANGES.find((r) => r.id === range)!.label;
   const openActivityCount = useMemo(
     () => layoutAll.reduce((n, v) => n + [...v.tasks, ...v.meetings].filter(isOpenItem).length, 0),
@@ -343,7 +347,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
-      <TopBar range={range} onRangeChange={setRange} onRefresh={load} refreshing={loading} fetchedAt={data?.fetchedAt} />
+      <TopBar range={range} onRangeChange={setRange} onRefresh={load} refreshing={loading} fetchedAt={data?.fetchedAt} page={page} onPageChange={setPage} />
 
       <main className="max-w-[1400px] mx-auto px-4 sm:px-6 pb-10">
         {error ? (
@@ -355,6 +359,17 @@ export default function App() {
           </div>
         ) : !data || !layout ? (
           <Skeleton message={progress} />
+        ) : page === 'owners' ? (
+          <OwnerScorecard
+            views={allViews}
+            layouts={layouts}
+            range={range}
+            rangeLabel={rangeLabel}
+            now={now}
+            escalatedIds={escalated.leadIds}
+            onSelectLead={setLeadId}
+            onOpenList={(title, subtitle, items, color) => setList({ title, subtitle, leadIds: items.map((v) => v.lead.id), color, byLayout: true })}
+          />
         ) : (
           <>
             <LayoutTabs
